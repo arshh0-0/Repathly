@@ -5,6 +5,7 @@
 An offline-first, cross-device workspace recovery platform built for **SNH-WD-01 — StateSync Web: Websites That Resume Themselves** (SpectoV National Hackathon '26, Web Development Track).
 
 - **Repository**: `https://github.com/arshh0-0/snh26` (`main` branch)
+- **Live Demo**: `https://repathly.onrender.com/`
 
 ---
 
