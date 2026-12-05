@@ -23,7 +23,7 @@
 3. **Revision-Based Conflict Detection & User-Controlled Resolution**
    - Cloud updates use optimistic concurrency control (`baseRevision` checked atomically against MongoDB `revision`).
    - If another device advanced the cloud revision, the server rejects the stale push with `409 Conflict` and returns the current cloud snapshot.
-   - The client preserves **both** local and cloud snapshots in IndexedDB and presents a resolution UI with **Keep Local** and **Keep Cloud** as primary options (with **Merge** optional).
+   - The client preserves **both** local and cloud snapshots in IndexedDB and presents a resolution UI with **Keep my changes** (Keep Local) and **Use latest saved version** (Keep Cloud). Custom field-level merge is out of scope for the MVP.
 
 ---
 
@@ -43,38 +43,39 @@
      - **Supporting Checklist** (transcript, recommendation letters, ID verification toggles)
    - **Persistent Sync & Connectivity Status Bar**:
      - Network state (`Online` / `Offline`)
-     - Sync state (`Synced`, `Unsaved / Pending Sync`, `Syncing...`, `Conflict Detected`)
-     - Current `baseRevision` and `lastSyncedAt` timestamp
-     - Manual **Sync Now** and **Pull from Cloud** controls
+     - User-friendly sync state (`Saved to cloud`, `Saved on this device · Waiting to sync`, `Syncing...`, `Changes found on another device`)
+     - Last saved timestamp
+     - Manual **Sync Now**, **Resume**, and **Review changes** controls
 4. **Conflict Resolution Modal / View**
    - Triggered automatically when a sync returns `409 Conflict` (and reopenable on reload while unresolved).
-   - Displays **Local Snapshot** (with local timestamp & `baseRevision`) alongside **Cloud Snapshot** (with cloud `serverRevision`, timestamp, and `lastSyncedBy`).
+   - Displays **Your changes** alongside **Latest saved version** with human-readable timestamps and highlighted differing fields (keeping internal revision numbers hidden from ordinary users).
    - Primary actions:
-     - **Keep Local** (overwrites cloud using `serverRevision` as new `baseRevision`)
-     - **Keep Cloud** (replaces local IndexedDB snapshot with cloud snapshot)
-   - Optional action: **Merge** (allows combining sections/fields before syncing).
+     - **Keep my changes** (pushes local data using the latest cloud revision as `baseRevision`)
+     - **Use latest saved version** (replaces local IndexedDB snapshot with the cloud snapshot)
 
 ---
 
 ## 4. Proposed Architecture
 
 ### High-Level Flow
-- **Client (`client/`, React + Vite + JavaScript)**:
-  - `client/src/api/axios.js`: Reused Axios instance configured with `VITE_API_BASE_URL` (default `http://localhost:5000/api`), auth header/credentials, and request timeout.
-  - `client/src/db/indexedDb.js`: IndexedDB wrapper managing `workspaces` (pending snapshot store) and `meta` (device ID, active workspace).
-  - **Service Worker**: Caches static build assets / app shell for offline reload support.
-  - **Sync Engine (`useWorkspaceSync`)**:
+- **Client (`client/`, React 19 + Vite 8 + JavaScript)**:
+  - `client/src/api/axios.js`: Reused Axios instance configured with `withCredentials: true`, using `"/api"` in production and `"http://localhost:5000/api"` in development unless `VITE_API_BASE_URL` is set.
+  - `client/src/db/indexedDb.js`: IndexedDB wrapper managing `workspaces` (pending snapshot store) and `meta` (`deviceId`, `activeWorkspaceId`, `activeView`, display-only `lastKnownUser`).
+  - **Service Worker (`client/public/sw.js`)**: Precaches static build assets via `client/vite.config.js` for offline reload support while keeping `/api/*` network-only.
+  - **State & Sync Hook (`client/src/hooks/useWorkspaceApp.js`)**:
     - On edit: saves `localData`, sets `hasPendingChanges = true`, `syncStatus = 'dirty'` in IndexedDB.
     - On `online` event or manual sync: sends `{ baseRevision, data, deviceId }` via `PUT /api/workspaces/:workspaceId/sync`.
-    - On `200 OK`: updates `baseRevision = serverRevision`, `hasPendingChanges = false`, `syncStatus = 'synced'`.
+    - On `200 OK`: updates `baseRevision = serverRevision`, `hasPendingChanges = false`, `syncStatus = 'synced'` (unless newer local edits arrived while in flight).
     - On `409 Conflict`: stores `conflictCloudSnapshot`, sets `syncStatus = 'conflict'`, preserves `localData`.
-- **Server (`server/`, Node.js + Express 5 + Mongoose + MongoDB)**:
-  - Auth middleware verifies JWT/session and attaches `req.user.id`.
+- **Server (`server/`, Node.js + Express 5 + Mongoose 9 + MongoDB)**:
+  - Serves `client/dist/` with SPA fallback in production while preserving `/api/*` routes.
+  - Auth middleware verifies the HttpOnly `statesync_token` JWT cookie and attaches `req.user`.
   - Workspace controller enforces `ownerId === req.user.id` on every query and mutation.
-  - Sync endpoint executes an **atomic** `Workspace.findOneAndUpdate({ workspaceId, ownerId, revision: baseRevision }, { $set: { data, lastSyncedBy, updatedAt }, $inc: { revision: 1 } }, { new: true })`.
-  - If no document matched the filter, checks whether the workspace exists for that owner:
-    - Exists with different `revision` -> `409 Conflict` with `{ serverData, serverRevision, updatedAt, lastSyncedBy }`.
+  - Sync endpoint executes an **atomic** `Workspace.findOneAndUpdate({ workspaceId, ownerId, revision: baseRevision }, { $set: updateFields, $inc: { revision: 1 } }, { new: true })`.
+  - If no document matched the filter, checks whether the workspace exists:
     - Does not exist -> `404 Not Found`.
+    - Wrong owner -> `403 Forbidden`.
+    - Exists with different `revision` -> `409 Conflict` with `{ status: "conflict", message, serverSnapshot }`.
 
 ---
 
@@ -103,17 +104,20 @@
 
 ### IndexedDB: `statesync_db` (Client Local-First Store)
 - **`workspaces` object store** (keyPath: `workspaceId`):
-  - `workspaceId`: String
-  - `title`: String
+  - `workspaceId`, `title`, `program`, `deadline`
   - `localData`: Object (latest local scholarship application state)
   - `baseRevision`: Number (last cloud revision this local state is based on)
   - `hasPendingChanges`: Boolean
   - `syncStatus`: `'synced' | 'dirty' | 'conflict'`
   - `localUpdatedAt`: String (ISO timestamp)
-  - `conflictCloudSnapshot`: Object | `null` (`{ data, revision, updatedAt, lastSyncedBy }`)
+  - `lastSyncedAt`, `lastSyncedBy`
+  - `conflictCloudSnapshot`: Object | `null`
+  - `activeSection`, `lastFocusedField`, `lastFocusedLabel`, `checkpointNote`, `recoveryHistory`
 - **`meta` object store** (keyPath: `key`):
   - `deviceId`: persistent per-browser identifier
   - `activeWorkspaceId`: last opened workspace ID
+  - `activeView`: last active view (`dashboard` | `editor` | `recovery` | `sync`)
+  - `lastKnownUser`: display-only `{ id, name, email }` for offline shell continuity (no passwords or tokens)
 
 ---
 
@@ -124,8 +128,10 @@ All `/api/workspaces/*` endpoints require a valid authenticated user and verify 
 | Method | Endpoint | Purpose | Success | Error Cases |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | Health check | `200` `{ status, message }` | — |
-| `POST` | `/api/auth/register` | Create user account | `201` `{ user, token }` | `400`, `409` |
-| `POST` | `/api/auth/login` | Authenticate user | `200` `{ user, token }` | `400`, `401` |
+| `POST` | `/api/auth/register` | Create user account (sets HttpOnly cookie) | `201` `{ status, user }` | `400`, `409` |
+| `POST` | `/api/auth/login` | Authenticate user (sets HttpOnly cookie) | `200` `{ status, user }` | `400`, `401` |
+| `POST` | `/api/auth/logout` | Clear auth cookie | `200` `{ status, message }` | — |
+| `GET` | `/api/auth/me` | Restore authenticated user | `200` `{ status, user }` | `401` |
 | `GET` | `/api/workspaces` | List user's workspaces | `200` `{ workspaces }` | `401` |
 | `POST` | `/api/workspaces` | Create scholarship workspace (`revision: 1`) | `201` `{ workspace }` | `400`, `401` |
 | `GET` | `/api/workspaces/:workspaceId` | Fetch/restore workspace from MongoDB | `200` `{ workspace }` | `401`, `403/404` |
@@ -165,10 +171,12 @@ All `/api/workspaces/*` endpoints require a valid authenticated user and verify 
 
 ---
 
-## 8. Explicitly Excluded Features (Out of Scope for MVP)
+## 8. Explicitly Excluded Features & Current Limitations
 
 - Real-time multi-user collaboration, WebSockets, or CRDT/OT merging.
 - Complex event-sourcing / append-only operation queues (replaced by pending snapshot sync).
+- Field-level custom conflict merging UI (users choose **Keep my changes** or **Use latest saved version**).
+- Cross-device UI position sync (`activeSection` and `lastFocusedField` are persisted locally in IndexedDB; MongoDB syncs workspace `data`, `revision`, and `lastSyncedBy`).
 - File/PDF/image binary uploads or cloud object storage (checklist uses metadata/boolean toggles only).
 - Multi-user workspace sharing, team roles, or permissions stored inside workspace snapshots.
 - Email/password-reset flows, OAuth providers, or third-party notification services.

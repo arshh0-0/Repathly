@@ -1,22 +1,22 @@
 # AGENTS.md — Permanent Instructions for Coding Agents
 
-This file defines mandatory rules, architectural boundaries, and engineering conventions for all AI coding agents working in this repository (`snh26` — **StateSync Web**).
+This file defines mandatory rules, architectural boundaries, and engineering conventions for all AI coding agents working in this repository (`snh26` — **Repathly**, built for **SNH-WD-01 — StateSync Web**).
 
 ---
 
-## 1. Existing Architecture & Technologies
+## 1. Current Architecture & Technologies
 
 - **Monorepo Layout**:
-  - `client/` — React 19 + Vite + ESLint frontend (`"type": "module"`, JavaScript + JSX).
-    - Entrypoint: `client/src/main.jsx` -> `client/src/App.jsx`
-    - HTTP client: `client/src/api/axios.js` (preconfigured Axios instance)
-  - `server/` — Node.js + Express 5 backend (`"type": "module"`, JavaScript).
-    - Entrypoint: `server/src/server.js` (currently exposes `GET /api/health`)
-  - `docs/` — Project documentation, MVP scope, and daily development log (`docs/daily-log.md`).
-- **Target Stack (MERN + Offline Web)**:
-  - **Frontend**: React, Vite, JavaScript (ES Modules), Axios (`client/src/api/axios.js`), IndexedDB, Service Worker (application-shell caching).
-  - **Backend**: Node.js, Express, Mongoose, MongoDB.
-  - **Demo Domain**: Scholarship application workspace.
+  - `client/` — React 19 + Vite 8 + ESLint frontend (`"type": "module"`, JavaScript + JSX).
+    - Entrypoints: `client/src/main.jsx` (registers `/sw.js` in production) -> `client/src/App.jsx`.
+    - HTTP client: `client/src/api/axios.js` (shared Axios instance with `withCredentials: true`; uses `"/api"` in production and `"http://localhost:5000/api"` in development unless `VITE_API_BASE_URL` is set), wrapped by `authApi.js` and `workspaceApi.js`.
+    - Offline storage & sync: `client/src/db/indexedDb.js` (`statesync_db` with `workspaces` and `meta` stores), `client/src/hooks/useWorkspaceApp.js`, `client/public/sw.js`, and `precacheServiceWorkerPlugin` in `client/vite.config.js`.
+    - UI & helpers: `client/src/components/`, `client/src/constants/workspaceConstants.js`, `client/src/utils/workspaceHelpers.js`.
+  - `server/` — Node.js + Express 5 + Mongoose 9 backend (`"type": "module"`, JavaScript).
+    - Entrypoint: `server/src/server.js` (connects to MongoDB via `config/db.js` before listening on `0.0.0.0` and `process.env.PORT || 5000`; exposes `/api/health`, `/api/auth`, `/api/workspaces`; serves `client/dist/` with SPA fallback when present).
+    - Modules: `config/`, `models/` (`User.js`, `Workspace.js`), `middleware/` (`authMiddleware.js`, `errorHandler.js`, `validateRequest.js`), `controllers/` (`authController.js`, `workspaceController.js`), and `routes/` (`authRoutes.js`, `workspaceRoutes.js`).
+  - `docs/` — Project documentation (`MVP-SCOPE.md`, `THIRD-PARTY-DISCLOSURES.md`, `daily-log.md`).
+- **Demo Domain**: Scholarship application workspace (4 sections: Applicant Profile, Academic Details, Statement of Purpose, Supporting Checklist).
 
 ---
 
@@ -24,27 +24,28 @@ This file defines mandatory rules, architectural boundaries, and engineering con
 
 1. **Preserve the Stack**: Keep React + Vite, JavaScript, Express, and MongoDB/Mongoose.
 2. **Reuse Axios**: All client HTTP calls MUST use the shared `api` instance in `client/src/api/axios.js`. Do not create duplicate `axios.create()` instances or raw `fetch()` wrappers for API calls.
-3. **Offline-First Local Persistence**: Use **IndexedDB** as the primary local store for workspace state so edits survive page refreshes and offline sessions.
-4. **Service Worker App Shell**: Use a Service Worker to cache the application shell for offline loading.
-5. **Pending Snapshot Sync Strategy**: Use a simple **pending snapshot** synchronization strategy (`localData`, `baseRevision`, `hasPendingChanges` / `syncStatus`) rather than an event-sourcing or operation-log queue.
-6. **Atomic Revision-Checked Cloud Updates**: All cloud sync writes MUST use atomic MongoDB conditional updates (matching `workspaceId`, verified `ownerId`, and `revision === baseRevision`, incrementing `revision` atomically) to prevent lost updates and detect conflicts reliably.
+3. **Offline-First Local Persistence**: Use **IndexedDB** (`statesync_db`) as the primary local store for workspace state so edits survive page refreshes and offline sessions.
+4. **Service Worker App Shell**: Use `client/public/sw.js` (precached via `client/vite.config.js`) to cache static app-shell assets while keeping `/api/*` requests network-only.
+5. **Pending Snapshot Sync Strategy**: Use the **pending snapshot** synchronization strategy (`localData`, `baseRevision`, `hasPendingChanges`, `syncStatus`) rather than an event-sourcing or operation-log queue.
+6. **Atomic Revision-Checked Cloud Updates**: All cloud sync writes MUST use atomic MongoDB conditional updates (`findOneAndUpdate` matching `workspaceId`, verified `ownerId`, and `revision === baseRevision`, incrementing `revision` atomically).
 7. **Conflict Preservation & Resolution**:
-   - On `409 Conflict`, preserve **both** the local snapshot and the cloud snapshot in IndexedDB so neither is lost across refreshes.
-   - Provide **Keep Local** and **Keep Cloud** as the primary user-controlled resolution actions. **Merge** is optional.
+   - On `409 Conflict`, preserve **both** `localData` and `conflictCloudSnapshot` in IndexedDB across reloads.
+   - Provide **Keep Local** (`Keep my changes`) and **Keep Cloud** (`Use latest saved version`) as the primary user-controlled resolution actions.
 
 ---
 
 ## 3. Security & Validation Requirements
 
 - **Authenticated, Server-Verified Ownership**:
-  - Every workspace read, create, restore, and sync endpoint MUST authenticate the user on the server and verify workspace ownership (`ownerId === req.user.id`) before returning or mutating data.
+  - Auth uses `bcryptjs` password hashing and `jsonwebtoken` stored in HttpOnly `statesync_token` cookies (`SameSite=Lax`, `Secure` when `NODE_ENV=production`). Never store JWTs in `localStorage`.
+  - Every workspace endpoint MUST authenticate the user via `requireAuth` and verify `ownerId === req.user.id` before returning or mutating data.
   - Never trust client-supplied `ownerId`, `userId`, or role/permission flags in request bodies.
 - **No Auth or Permissions in Workspace Snapshots**:
-  - Never store passwords, tokens, session secrets, or authorization/permission rules inside workspace snapshot payloads (neither in IndexedDB workspace data nor in MongoDB `data`).
+  - Never store passwords, tokens, session secrets, or authorization/permission rules inside workspace snapshot payloads (neither in IndexedDB nor in MongoDB `data`).
 - **Input Validation**:
-  - Validate all API payloads (required fields, types, `baseRevision` as a non-negative integer, workspace payload size/structure) and return `400 Bad Request` on invalid input.
+  - Validate all API payloads (required fields, types, `baseRevision` as an integer `>= 1`, plain-object `data`, forbidden-key checks) and return `400 Bad Request` on invalid input.
 - **Environment Configuration**:
-  - Keep secrets (`MONGODB_URI`, `JWT_SECRET` / session secrets), `PORT`, and `CLIENT_ORIGIN` in `.env` files (never committed). Provide `.env.example` templates when adding env vars.
+  - Keep secrets (`MONGODB_URI`, `JWT_SECRET`), `PORT`, and `CLIENT_ORIGIN` in `.env` files (never committed). Keep `server/.env.example` up to date.
 
 ---
 
@@ -53,26 +54,27 @@ This file defines mandatory rules, architectural boundaries, and engineering con
 - **JavaScript Only**: Do not introduce TypeScript (`.ts`/`.tsx` or `tsconfig.json`).
 - **No Framework Replacements**: Do not introduce Next.js, Remix, or alternative build tools.
 - **Modular Structure**:
-  - Backend: separate concerns into `config/`, `models/`, `middleware/`, `controllers/`, and `routes/`.
-  - Frontend: separate concerns into `api/`, `db/`, `hooks/`, and `components/`.
-- **Clean & Concise Code**: Keep functions small and single-purpose, avoid duplicated logic, and handle errors explicitly (including centralized Express error middleware and normalized Axios error handling).
+  - Backend: `config/`, `models/`, `middleware/`, `controllers/`, `routes/`.
+  - Frontend: `api/`, `components/`, `constants/`, `db/`, `hooks/`, `utils/`.
+- **Clean & Concise Code**: Keep functions small and single-purpose, avoid duplicated logic, and handle errors explicitly via centralized Express error middleware and normalized Axios error handling.
 - **Documentation Integrity**: Preserve existing comments, docstrings, and `docs/daily-log.md` history unless explicitly asked to update them.
 
 ---
 
 ## 5. Dependency Restrictions
 
-- Do **not** install dependencies without explicit user approval or task authorization.
-- Keep dependencies minimal and aligned with the stack:
-  - Approved planned additions when implementation begins: `mongoose` (and lightweight auth/validation helpers such as `bcryptjs` / `jsonwebtoken` if needed) on the server; optionally `idb` on the client if not using a small native IndexedDB wrapper.
-  - Do **not** add heavy state-sync frameworks, CRDT engines, or event-queue libraries.
+- Do **not** install dependencies without explicit user approval.
+- Current installed dependencies:
+  - `client/`: `react`, `react-dom`, `axios` (native IndexedDB and Service Worker APIs are used directly).
+  - `server/`: `express`, `mongoose`, `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `cors`, `dotenv`.
+- Do **not** add heavy state-sync frameworks, CRDT engines, or event-queue libraries.
 
 ---
 
 ## 6. Testing & Verification Requirements
 
-- Run `npm run lint` in `client/` after frontend edits and ensure zero ESLint errors.
-- Verify backend health, authentication/ownership enforcement, offline persistence across browser refresh, cross-device MongoDB restoration, and `409 Conflict` detection + resolution flows before declaring any feature complete.
+- Run `npm run lint` and `npm run build` in `client/` after frontend edits and ensure zero ESLint errors.
+- Run `node --check` on modified backend files and verify health, auth/ownership, offline refresh recovery, sync, and `409 Conflict` flows when runtime changes are made.
 - **Truthfulness Rule**: Never claim functionality has been tested, built, or verified unless you actually ran the check/command/test after your final edit and observed the passing result. Clearly state any unverified or environment-blocked checks.
 
 ---

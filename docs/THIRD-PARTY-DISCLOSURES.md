@@ -72,14 +72,14 @@ This document discloses all third-party frameworks, libraries, runtime services,
 
 - **Fonts**: System UI font stack (`--font-sans` and `--font-mono` in `client/src/index.css`). No external font CDNs (such as Google Fonts) or font packages are loaded.
 - **Custom Brand Assets**:
-  - `client/public/favicon.svg` and `client/src/components/BrandMark.jsx` — original vector logo mark created for Repathly.
+  - `client/public/repathly-logo.png` — custom Repathly PNG logo mark (`1254 × 1254`, RGBA) used in `client/src/components/BrandMark.jsx` and `client/index.html` favicon/app-icon links.
 - **Starter Assets**:
-  - `client/public/icons.svg`, `client/src/assets/hero.png`, `client/src/assets/react.svg`, `client/src/assets/vite.svg` — standard Vite + React template starter assets (MIT).
+  - `client/public/favicon.svg`, `client/public/icons.svg`, `client/src/assets/hero.png`, `client/src/assets/react.svg`, `client/src/assets/vite.svg` — standard Vite + React template starter assets (MIT).
   - No third-party icon libraries (e.g., Lucide, FontAwesome) are used.
 
 ---
 
 ## 6. Deployment Configuration Status
 
-- No cloud deployment manifests (`vercel.json`, `render.yaml`, `Dockerfile`, or GitHub Actions workflows) are currently committed in the repository.
+- Single-origin production serving is configured in `server/src/server.js` (serving `client/dist/` alongside `/api/*` for Render). No `vercel.json`, `render.yaml`, or `Dockerfile` manifests are committed.
 - Local configuration template is provided in `server/.env.example` (`MONGODB_URI`, `JWT_SECRET`, `PORT=5000`, `CLIENT_ORIGIN=http://localhost:5173`).
