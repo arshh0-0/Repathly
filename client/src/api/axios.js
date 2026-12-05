@@ -1,10 +1,15 @@
 import axios from "axios";
 
+const defaultBaseUrl = import.meta.env.PROD
+  ? "/api"
+  : "http://localhost:5000/api";
+
 const api = axios.create({
-  baseURL: "http://localhost:5000/api",
+  baseURL: import.meta.env.VITE_API_BASE_URL || defaultBaseUrl,
+  withCredentials: true,
   headers: {
-    "Content-Type": "application/json"
-  }
+    "Content-Type": "application/json",
+  },
 });
 
 export default api;
