@@ -4,14 +4,13 @@
 
 An offline-first, cross-device workspace recovery platform built for **SNH-WD-01 — StateSync Web: Websites That Resume Themselves** (SpectoV National Hackathon '26, Web Development Track).
 
-- **Repository**: `https://github.com/arshh0-0/snh26` (`main` branch)
-- **Live Demo**: `https://repathly.onrender.com/`
+- **Live Demo**: [https://repathly.onrender.com/](https://repathly.onrender.com/)
 
 ---
 
 ## Problem & Solution
 
-Web applications often lose unfinished work when users lose internet connectivity, refresh the browser, or switch devices mid-task. **Repathly** solves this using a scholarship application demonstration workflow (4 sections: Applicant Profile, Academic Details, Statement of Purpose, Supporting Checklist) backed by:
+Web applications often lose unfinished work when users lose internet connectivity, refresh the browser, or switch devices mid-task. **Repathly** solves this through a 4-section scholarship application demonstration workflow (**Applicant Profile**, **Academic Details**, **Statement of Purpose**, and **Supporting Checklist**) backed by:
 
 1. **Offline-First Local Persistence**: Every edit, active section, and last focused field is persisted immediately in **IndexedDB** (`statesync_db`), surviving offline sessions and browser refreshes.
 2. **Offline App-Shell Caching**: A production **Service Worker** (`client/public/sw.js`) precaches built HTML, CSS, JS, and logo assets via `client/vite.config.js` while keeping `/api/*` requests network-only.
@@ -24,7 +23,7 @@ Web applications often lose unfinished work when users lose internet connectivit
 ## Architecture & Tech Stack
 
 - **Frontend (`client/`)**: React 19, Vite 8, Axios (`client/src/api/axios.js` with `withCredentials: true`, using `http://localhost:5000/api` in development and same-origin `/api` in production), native IndexedDB (`client/src/db/indexedDb.js`), and Service Worker (`client/public/sw.js`).
-- **Backend (`server/`)**: Node.js, Express 5, Mongoose 9, MongoDB Atlas, `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `cors`, `dotenv`.
+- **Backend (`server/`)**: Node.js, Express 5, Mongoose 9, MongoDB Atlas, `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `cors`, and `dotenv`.
 - **Single-Origin Production Serving**: `server/src/server.js` serves `client/dist/` with an SPA fallback (excluding `/api/*`, which returns JSON `404` for unknown routes) and binds `0.0.0.0` on `process.env.PORT`.
 
 ---
@@ -32,6 +31,7 @@ Web applications often lose unfinished work when users lose internet connectivit
 ## Local Setup & Running
 
 ### 1. Environment Variables
+
 Copy `server/.env.example` to `server/.env` and configure:
 
 ```env
@@ -44,6 +44,7 @@ CLIENT_ORIGIN=http://localhost:5173
 *(Optional for split frontend dev/preview: `VITE_API_BASE_URL` in `client/.env` overrides the default Axios `baseURL`.)*
 
 ### 2. Run Backend (`server/`)
+
 ```bash
 cd server
 npm install
@@ -51,7 +52,9 @@ npm run dev
 ```
 
 ### 3. Run Frontend (`client/`)
+
 For development:
+
 ```bash
 cd client
 npm install
@@ -59,6 +62,7 @@ npm run dev
 ```
 
 For production build & Service Worker offline preview:
+
 ```bash
 cd client
 npm run build
@@ -71,7 +75,6 @@ npx vite preview --port 5173
 
 - **Cross-Device UI Context**: Workspace `data`, `revision`, and `lastSyncedBy` synchronize across devices via MongoDB, whereas `activeSection`, `lastFocusedField`, and `activeView` are persisted locally in IndexedDB (not synced to the cloud).
 - **Conflict Merging**: Conflict resolution provides **Keep my changes** and **Use latest saved version**; field-by-field custom merging is not implemented.
-- **Deployment**: Configured for single-origin Render deployment (`NODE_ENV=production`), which is pending live HTTPS verification.
 
 ---
 
